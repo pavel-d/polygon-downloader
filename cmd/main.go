@@ -18,16 +18,6 @@ const (
 	endpointURL = "https://files.polygon.io"
 )
 
-const (
-	MarketStock = "us_stocks_sip"
-)
-
-const (
-	DataTypeDayAggregates    = "day_aggs_v1"
-	DataTypeMinuteAggregates = "minute_aggs_v1"
-	DataTypeTraders          = "trades_v1"
-)
-
 func main() {
 	ctx := context.Background()
 	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.RFC3339})
@@ -58,18 +48,24 @@ func main() {
 		log.Fatal().Err(err).Msg("Failed to parse data types")
 	}
 
-	// tasks, err := getTasks()
+	var allTasks []polygondownloader.DownloadTask
+	for _, dataType := range dataTypes {
+		tasks, err := polygondownloader.GetTasks(dataType, start, end)
+		if err != nil {
+			log.Fatal().Err(err).Msg("Failed to generate tasks")
+		}
 
-	downloader, err := polygondownloader.NewDownloader(ctx)
+		allTasks = append(allTasks, tasks...)
+	}
+
+	downloader, err := polygondownloader.NewDownloader(ctx, outDir, concurrency)
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to init downloader")
 	}
 
-	for _, dataType := range dataTypes {
-		err := downloader.Download(ctx, outDir, MarketStock, dataType, start, end, 5)
-		if err != nil {
-			log.Fatal().Str("data_type", dataType).Err(err).Msg("Failed to download")
-		}
+	err = downloader.Download(ctx, allTasks, 5)
+	if err != nil {
+		log.Fatal().Err(err).Msg("Failed to download")
 	}
 }
 
@@ -78,7 +74,7 @@ func getDataTypes(typesStr string) ([]string, error) {
 	for _, k := range strings.Split(typesStr, ",") {
 		k = strings.TrimSpace(strings.ToLower(k))
 		switch k {
-		case DataTypeDayAggregates, DataTypeMinuteAggregates:
+		case polygondownloader.DataTypeDayAggregates, polygondownloader.DataTypeMinuteAggregates:
 			dataTypes = append(dataTypes, k)
 		default:
 			return nil, fmt.Errorf("unsupported kind: %q (allowed: day, minute)", k)
