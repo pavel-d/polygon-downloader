@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
@@ -46,7 +47,7 @@ func main() {
 	)
 
 	tenYearsAgo := time.Now().AddDate(-5, 0, 0).Format("2006-01-02")
-	today := time.Now().Format("2006-01-02")
+	end := time.Now().AddDate(0, 0, -1)
 
 	flag.StringVar(&startStr, "start-date", tenYearsAgo, "Start date (YYYY-MM-DD), default 10 years ago")
 	flag.StringVar(&outDir, "out", "data", "Output directory for downloaded files")
@@ -57,10 +58,6 @@ func main() {
 	start, err := time.Parse("2006-01-02", startStr)
 	if err != nil {
 		log.Fatal().Err(err).Msg("invalid --start-date")
-	}
-	end, err := time.Parse("2006-01-02", today)
-	if err != nil {
-		log.Fatal().Err(err).Msg("invalid --end-date")
 	}
 
 	dataTypes, err := getDataTypes(typesStr)
@@ -74,7 +71,7 @@ func main() {
 	}
 
 	for _, dataType := range dataTypes {
-		err := downloadDataType(ctx, client, outDir, MarketStock, dataType, start, end, 1)
+		err := downloadDataType(ctx, client, outDir, MarketStock, dataType, start, end, 5)
 		if err != nil {
 			log.Fatal().Str("data_type", dataType).Err(err).Msg("Failed to download")
 		}
@@ -87,12 +84,17 @@ func downloadDataType(ctx context.Context, client *s3.Client, outDir, market, da
 	g, gCtx := errgroup.WithContext(ctx)
 	g.SetLimit(concurrency)
 
-	log.Info().Msgf("Downloading %s", dataType)
+	log.Info().Str("data_type", dataType).Msgf("Downloading %s", dataType)
 
 	for d := startDate; !d.After(endDate); d = d.AddDate(0, 0, 1) {
 		g.Go(func() error {
 			out := localPathFor(outDir, dataType, market, d)
-			if fileExists(out) {
+			ok, err := fileExists(out)
+			if err != nil {
+				return err
+			}
+
+			if ok {
 				return nil
 			}
 
@@ -100,24 +102,32 @@ func downloadDataType(ctx context.Context, client *s3.Client, outDir, market, da
 				return err
 			}
 
-			log.Debug().Str("path", out).Msg("Creating a file")
-			f, err := os.Create(out)
+			f, err := os.CreateTemp(filepath.Dir(out), ".partial-*.gz")
 			if err != nil {
 				return err
 			}
+			defer func() { _ = os.Remove(f.Name()) }()
 
 			packURL := s3KeyFor(market, dataType, d)
-			log.Debug().Str("url", packURL).Msg("Downloading")
 			_, err = downloader.Download(gCtx, f, &s3.GetObjectInput{
 				Bucket: aws.String(bucketName),
 				Key:    aws.String(packURL),
 			})
 			if err != nil {
-				log.Warn().Str("path", out).Err(err).Msg("Failed")
+				if isNotFound(err) {
+					// object not present for this date; skip
+					log.Debug().Str("data_type", dataType).Str("url", packURL).Msg("object missing, skipping")
+					return nil
+				}
 				return err
 			}
 
-			log.Debug().Str("path", out).Msgf("Downloaded %s pack", dataType)
+			err = os.Rename(f.Name(), out)
+			if err != nil {
+				return err
+			}
+
+			log.Info().Str("data_type", dataType).Str("path", out).Msgf("Downloaded %s pack", dataType)
 
 			return nil
 		})
@@ -181,7 +191,33 @@ func ensureDir(p string) error {
 	return os.MkdirAll(filepath.Dir(p), 0o755)
 }
 
-func fileExists(p string) bool {
+func fileExists(p string) (bool, error) {
 	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+	}
+
+	if st.Size() == 0 {
+		return false, nil
+	}
+
+	return true, nil
+}
+
+// isNotFound returns true if the error represents a 404/NoSuchKey from an S3-compatible endpoint.
+func isNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		code := apiErr.ErrorCode()
+		if code == "NoSuchKey" || code == "NotFound" {
+			return true
+		}
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "no such key") || strings.Contains(s, "statuscode: 404") || strings.Contains(s, " 404 ")
 }
