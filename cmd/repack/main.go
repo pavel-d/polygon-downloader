@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/csv"
 	"flag"
@@ -30,7 +31,7 @@ var expectedHeader = []string{
 }
 
 type outWriter struct {
-	f   *os.File
+	f   io.ReadWriter
 	gz  *gzip.Writer
 	csv *csv.Writer
 }
@@ -48,11 +49,7 @@ func (w *outWriter) Close() error {
 			firstErr = err
 		}
 	}
-	if w.f != nil {
-		if err := w.f.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
+
 	return firstErr
 }
 
@@ -112,11 +109,12 @@ func repack(inBase, outDir, dataType string, symset map[string]struct{}) error {
 		log.Info().Str("data_type", dataType).Str("root", root).Msg("No input files; skipping")
 		return nil
 	}
-	writers, tickerIdx, err := initWriters(outDir, symset)
+	writers, err := initWriters(outDir, symset)
 	if err != nil {
 		return err
 	}
 	defer closeWriters(writers)
+	const tickerIdx = 0
 
 	for _, fp := range files {
 		if err := processFile(fp, dataType, tickerIdx, symset, writers); err != nil {
@@ -125,9 +123,20 @@ func repack(inBase, outDir, dataType string, symset map[string]struct{}) error {
 	}
 
 	// Flush writers
-	for _, w := range writers {
+	for symbol, w := range writers {
 		w.csv.Flush()
 		if err := w.csv.Error(); err != nil {
+			return err
+		}
+
+		outPath := filepath.Join(outDir, polygondownloader.SafeFilename(symbol)+".csv.gz")
+		f, err := os.Create(outPath)
+		if err != nil {
+			return err
+		}
+
+		_, err = io.Copy(f, w.f)
+		if err != nil {
 			return err
 		}
 	}
@@ -197,37 +206,28 @@ func processFile(fp, dataType string, tickerIdx int, symset map[string]struct{},
 
 // initWriters prepares the output dir, computes ticker index from expected header,
 // and creates one writer per requested symbol with the expected header.
-func initWriters(outDir string, symset map[string]struct{}) (map[string]*outWriter, int, error) {
+func initWriters(outDir string, symset map[string]struct{}) (map[string]*outWriter, error) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return nil, -1, err
-	}
-
-	tickerIdx, err := headerIndex(expectedHeader, "ticker")
-	if err != nil {
-		return nil, -1, err
+		return nil, err
 	}
 
 	writers := make(map[string]*outWriter, len(symset))
 	for sym := range symset {
-		outPath := filepath.Join(outDir, safeTickerFilename(sym)+".csv.gz")
-		of, err := os.Create(outPath)
-		if err != nil {
-			closeWriters(writers)
-			return nil, -1, err
-		}
-		ogz := gzip.NewWriter(of)
+		buf := bytes.NewBuffer([]byte{})
+
+		ogz := gzip.NewWriter(buf)
 		ocsv := csv.NewWriter(ogz)
 		if err := ocsv.Write(expectedHeader); err != nil {
 			ocsv.Flush()
 			_ = ogz.Close()
-			_ = of.Close()
+
 			closeWriters(writers)
-			return nil, -1, err
+			return nil, err
 		}
-		writers[sym] = &outWriter{f: of, gz: ogz, csv: ocsv}
+		writers[sym] = &outWriter{f: buf, gz: ogz, csv: ocsv}
 	}
 	log.Debug().Str("out", outDir).Int("writers", len(writers)).Msg("Initialized symbol writers")
-	return writers, tickerIdx, nil
+	return writers, nil
 }
 
 // closeWriters closes all writers, ignoring errors.
@@ -282,19 +282,6 @@ func headerIndex(header []string, name string) (int, error) {
 		}
 	}
 	return -1, fmt.Errorf("header column not found: %s", name)
-}
-
-// safeTickerFilename keeps consistency with the library code.
-func safeTickerFilename(s string) string {
-	b := strings.Builder{}
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	return b.String()
 }
 
 // readSymbolsCSV uses encoding/csv; expects first column header "Symbols".

@@ -47,7 +47,7 @@ func (d *Downloader) DownloadTickers(ctx context.Context) error {
 		}
 		op := func(ctx context.Context) error {
 			// If file already exists and is non-empty, skip to save API calls
-			out := filepath.Join(detailsDir, safeFilename(sym)+".json")
+			out := filepath.Join(detailsDir, SafeFilename(sym)+".json")
 			if ok, _ := fileExists(out); ok {
 				return nil
 			}

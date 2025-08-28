@@ -36,7 +36,7 @@ func fileExists(p string) (bool, error) {
 	return true, nil
 }
 
-func safeFilename(s string) string {
+func SafeFilename(s string) string {
 	b := strings.Builder{}
 	for _, r := range s {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
