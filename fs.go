@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode"
 )
 
 func localPathFor(baseOut, market, dataType string, d time.Time) string {
@@ -32,4 +34,16 @@ func fileExists(p string) (bool, error) {
 	}
 
 	return true, nil
+}
+
+func safeFilename(s string) string {
+	b := strings.Builder{}
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }

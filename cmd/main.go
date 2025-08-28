@@ -25,7 +25,7 @@ func main() {
 	var (
 		startStr    string
 		typesStr    string
-		outDir      string
+		dataDir     string
 		concurrency int
 	)
 
@@ -33,8 +33,8 @@ func main() {
 	end := time.Now().AddDate(0, 0, 0)
 
 	flag.StringVar(&startStr, "start-date", tenYearsAgo, "Start date (YYYY-MM-DD), default 10 years ago")
-	flag.StringVar(&outDir, "out", "data", "Output directory for downloaded files")
-	flag.IntVar(&concurrency, "concurrency", 8, "Max concurrent downloads")
+	flag.StringVar(&dataDir, "data-dir", "data", "Output directory for downloaded files")
+	flag.IntVar(&concurrency, "concurrency", 10, "Max concurrent downloads")
 	flag.StringVar(&typesStr, "type", "day_aggs_v1,minute_aggs_v1", "Comma-separated kinds to download: day, minute")
 	flag.Parse()
 
@@ -48,22 +48,26 @@ func main() {
 		log.Fatal().Err(err).Msg("Failed to parse data types")
 	}
 
-	var allTasks []polygondownloader.DownloadTask
-	for _, dataType := range dataTypes {
-		tasks, err := polygondownloader.GetTasks(dataType, start, end)
-		if err != nil {
-			log.Fatal().Err(err).Msg("Failed to generate tasks")
-		}
-
-		allTasks = append(allTasks, tasks...)
-	}
-
-	downloader, err := polygondownloader.NewDownloader(ctx, outDir, concurrency)
+	downloader, err := polygondownloader.NewDownloader(ctx, dataDir, concurrency)
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to init downloader")
 	}
 
-	err = downloader.Download(ctx, allTasks, 5)
+	if err := downloader.DownloadTickers(ctx); err != nil {
+		log.Fatal().Err(err).Msg("Failed to download tickers")
+	}
+
+	var allTasks []polygondownloader.DownloadTask
+	for _, dataType := range dataTypes {
+		log.Info().Str("data_type", dataType).Msg("Discovering files")
+		tasks, err := downloader.DiscoverTasks(ctx, dataType, start, end)
+		if err != nil {
+			log.Fatal().Str("data_type", dataType).Err(err).Msg("Failed to discover tasks")
+		}
+		allTasks = append(allTasks, tasks...)
+	}
+
+	err = downloader.Download(ctx, allTasks, concurrency)
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to download")
 	}

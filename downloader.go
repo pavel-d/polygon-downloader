@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -107,8 +108,13 @@ func (d *Downloader) worker(ctx context.Context, wg *sync.WaitGroup, tasksChan c
 		default:
 		}
 
-		err := d.withRetry(ctx, downloader, task, d.downloadTask)
-		if err != nil {
+		if err := d.withRetry(ctx, func(ctx context.Context) error {
+			err := d.downloadTask(ctx, downloader, task)
+			if isNotFound(err) {
+				return nil
+			}
+			return err
+		}); err != nil {
 			// send first error only
 			select {
 			case errCh <- err:
@@ -170,44 +176,33 @@ func (d *Downloader) downloadTask(ctx context.Context, downloader *manager.Downl
 // withRetry wraps a task function (e.g., downloadTask) with retry-on-network-errors.
 // It retries only transient network failures using exponential backoff with jitter
 // and treats NotFound as a successful skip. Non-network errors fail immediately.
-func (d *Downloader) withRetry(
-	ctx context.Context,
-	downloader *manager.Downloader,
-	task DownloadTask,
-	fn func(context.Context, *manager.Downloader, DownloadTask) error,
-) error {
+// withRetry retries a function on network/transient errors with exponential
+// backoff and jitter. Non-network errors fail immediately.
+func (d *Downloader) withRetry(ctx context.Context, fn func(context.Context) error) error {
 	const maxAttempts = 5
 	baseBackoff := 250 * time.Millisecond
 
+	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		err := fn(ctx, downloader, task)
-		if err == nil {
+		if err := fn(ctx); err == nil {
 			return nil
-		}
-		if isNotFound(err) {
-			return nil
-		}
-
-		// Decide whether to retry
-		if isNetworkError(err) && attempt < maxAttempts-1 {
-			// Backoff with jitter
+		} else if isNetworkError(err) && attempt < maxAttempts-1 {
+			lastErr = err
 			backoff := baseBackoff * time.Duration(1<<attempt)
 			jitter := time.Duration(rand.Int63n(int64(backoff / 2)))
 			sleep := backoff + jitter
-			log.Warn().Str("data_type", task.DataType).Int("attempt", attempt+1).Dur("backoff", sleep).Err(err).Msg("network error, retrying")
+			log.Warn().Int("attempt", attempt+1).Dur("backoff", sleep).Err(err).Msg("network error, retrying")
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-time.After(sleep):
 			}
 			continue
+		} else {
+			return err
 		}
-
-		// Non-network error or retries exhausted: fail hard
-		return err
 	}
-
-	return nil
+	return lastErr
 }
 
 func getClient(ctx context.Context) (*s3.Client, error) {
@@ -279,4 +274,72 @@ func isNetworkError(err error) bool {
 	}
 
 	return false
+}
+
+// DiscoverTasks lists S3 under monthly prefixes and returns tasks only for dates that exist.
+// It avoids issuing per-day requests that may 404 on weekends/holidays.
+func (d *Downloader) DiscoverTasks(ctx context.Context, dataType string, startDate, endDate time.Time) ([]DownloadTask, error) {
+	// Normalize to UTC and month boundaries for prefix listing
+	start := time.Date(startDate.Year(), startDate.Month(), 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(endDate.Year(), endDate.Month(), 1, 0, 0, 0, 0, time.UTC)
+
+	var tasks []DownloadTask
+
+	for cur := start; !cur.After(end); cur = cur.AddDate(0, 1, 0) {
+		y := cur.Format("2006")
+		m := cur.Format("01")
+		prefix := fmt.Sprintf("%s/%s/%s/%s/", MarketStock, dataType, y, m)
+
+		var cont *string
+		for {
+			out, err := d.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+				Bucket:            aws.String(bucketName),
+				Prefix:            aws.String(prefix),
+				ContinuationToken: cont,
+			})
+			if err != nil {
+				return nil, err
+			}
+
+			for _, obj := range out.Contents {
+				if obj.Key == nil {
+					return nil, fmt.Errorf("nil key found under prefix %s", prefix)
+				}
+				key := *obj.Key
+				if !strings.HasPrefix(key, prefix) {
+					return nil, fmt.Errorf("unexpected key outside prefix: got %s, want prefix %s", key, prefix)
+				}
+				if !strings.HasSuffix(key, ".csv.gz") {
+					return nil, fmt.Errorf("unexpected object under %s: %s (missing .csv.gz)", prefix, key)
+				}
+				// Extract date part: prefix + "YYYY-MM-DD.csv.gz"
+				base := strings.TrimPrefix(key, prefix)
+				if len(base) != len("2006-01-02.csv.gz") {
+					return nil, fmt.Errorf("unexpected filename length under %s: %s", prefix, base)
+				}
+				dateStr := strings.TrimSuffix(base, ".csv.gz")
+				dt, err := time.Parse("2006-01-02", dateStr)
+				if err != nil {
+					return nil, fmt.Errorf("unexpected filename format under %s: %s: %w", prefix, base, err)
+				}
+				// Filter to requested range
+				if dt.Before(startDate.Truncate(24*time.Hour)) || dt.After(endDate.Truncate(24*time.Hour)) {
+					continue
+				}
+				tasks = append(tasks, DownloadTask{
+					Market:   MarketStock,
+					DataType: dataType,
+					Date:     dt,
+				})
+			}
+
+			if aws.ToBool(out.IsTruncated) && out.NextContinuationToken != nil {
+				cont = out.NextContinuationToken
+				continue
+			}
+			break
+		}
+	}
+
+	return tasks, nil
 }
