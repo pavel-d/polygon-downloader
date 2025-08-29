@@ -149,6 +149,7 @@ func repack(inBase, outDir, dataType string, symset map[string]struct{}) error {
 
 // processFile handles a single compressed CSV file using defers for cleanup.
 func processFile(fp, dataType string, tickerIdx int, symset map[string]struct{}, writers map[string]*outWriter, idx, total int) error {
+	tScanStart := time.Now()
 	base := filepath.Base(fp)
 	date := strings.TrimSuffix(strings.TrimSuffix(base, ".csv.gz"), ".csv")
 	log.Debug().Str("data_type", dataType).Str("date", date).Str("file", fp).Msg("Processing file")
@@ -166,11 +167,9 @@ func processFile(fp, dataType string, tickerIdx int, symset map[string]struct{},
 
 	defer gz.Close()
 
-	// Buffer the gzip reader to reduce Read() syscalls and decoder overhead
-	br := bufio.NewReaderSize(gz, 512<<10)
-	r := csv.NewReader(br)
-
+	r := csv.NewReader(bufio.NewReader(gz))
 	r.ReuseRecord = true
+
 	hdr, err := r.Read()
 	if err != nil {
 		return fmt.Errorf("read header from %s: %w", fp, err)
@@ -183,14 +182,8 @@ func processFile(fp, dataType string, tickerIdx int, symset map[string]struct{},
 	written := 0
 	skipped := 0
 
-	// Per-section timing inside the tight loop
-	var dRead, dLenCheck, dSymLookup, dWriterLookup, dWrite time.Duration
-
-	tScanStart := time.Now()
 	for {
-		t0 := time.Now()
 		rec, err := r.Read()
-		dRead += time.Since(t0)
 		if err == io.EOF {
 			break
 		}
@@ -198,52 +191,39 @@ func processFile(fp, dataType string, tickerIdx int, symset map[string]struct{},
 			return fmt.Errorf("read record from %s: %w", fp, err)
 		}
 
-		t0 = time.Now()
 		if len(rec) != len(expectedHeader) {
 			return fmt.Errorf("%s: malformed row: got %d columns, want %d", fp, len(rec), len(expectedHeader))
 		}
-		dLenCheck += time.Since(t0)
 
-		t0 = time.Now()
 		sym := rec[tickerIdx]
 		if _, ok := symset[sym]; !ok {
 			skipped++
-			dSymLookup += time.Since(t0)
 			continue
 		}
-		dSymLookup += time.Since(t0)
 
 		rows++
-		t0 = time.Now()
+
 		w, ok := writers[sym]
-		dWriterLookup += time.Since(t0)
 		if !ok { // not in symbols set
 			return fmt.Errorf("no writer for symbol: %s", sym)
 		}
 
-		t0 = time.Now()
 		if err := w.csv.Write(rec); err != nil {
 			return err
 		}
-		dWrite += time.Since(t0)
 
 		written++
 	}
-	scanDur := time.Since(tScanStart)
 
+	scanDur := time.Since(tScanStart)
 	progressPct := float64(idx+1) / float64(total) * 100.0
 	progressStr := fmt.Sprintf("%.2f%%", progressPct)
 	log.Debug().
 		Str("data_type", dataType).
 		Str("date", date).
-		Dur("t_scan", scanDur).
-		Dur("t_read", dRead).
-		Dur("t_len_check", dLenCheck).
-		Dur("t_sym_lookup", dSymLookup).
-		Dur("t_writer_lookup", dWriterLookup).
-		Dur("t_write", dWrite).
-		Int("rows_scanned", rows).
-		Int("rows_written", written).
+		Dur("scan_time", scanDur).
+		Int("scanned", rows).
+		Int("written", written).
 		Int("skipped", skipped).
 		Str("progress", progressStr).
 		Msg("Finished file")
