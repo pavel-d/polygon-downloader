@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/csv"
@@ -31,8 +32,7 @@ var expectedHeader = []string{
 }
 
 type outWriter struct {
-	f   io.ReadWriter
-	gz  *gzip.Writer
+	buf *bytes.Buffer
 	csv *csv.Writer
 }
 
@@ -44,13 +44,6 @@ func (w *outWriter) Close() error {
 			firstErr = err
 		}
 	}
-	if w.gz != nil {
-		w.gz.Flush()
-		if err := w.gz.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-
 	return firstErr
 }
 
@@ -120,33 +113,36 @@ func repack(inBase, outDir, dataType string, symset map[string]struct{}) error {
 		}
 	}
 
-    // Ensure output dir exists
-    if err := os.MkdirAll(outDir, 0o755); err != nil {
-        return err
-    }
-    // Finalize and flush per-symbol archives, then write once to disk
-    for symbol, w := range writers {
-        w.csv.Flush()
-        if err := w.csv.Error(); err != nil {
-            return err
-        }
-        if err := w.gz.Close(); err != nil {
-            return err
-        }
+	// Ensure output dir exists
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return err
+	}
+	// Finalize CSV buffers, then gzip and write once to disk
+	for symbol, w := range writers {
+		w.csv.Flush()
+		if err := w.csv.Error(); err != nil {
+			return err
+		}
 
-        outPath := filepath.Join(outDir, polygondownloader.SafeFilename(symbol)+".csv.gz")
-        f, err := os.Create(outPath)
-        if err != nil {
-            return err
-        }
-        if _, err = io.Copy(f, w.f); err != nil {
-            _ = f.Close()
-            return err
-        }
-        if err := f.Close(); err != nil {
-            return err
-        }
-    }
+		outPath := filepath.Join(outDir, polygondownloader.SafeFilename(symbol)+".csv.gz")
+		f, err := os.Create(outPath)
+		if err != nil {
+			return err
+		}
+		gz := gzip.NewWriter(f)
+		if _, err := gz.Write(w.buf.Bytes()); err != nil {
+			_ = gz.Close()
+			_ = f.Close()
+			return err
+		}
+		if err := gz.Close(); err != nil {
+			_ = f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+	}
 
 	return nil
 }
@@ -170,7 +166,9 @@ func processFile(fp, dataType string, tickerIdx int, symset map[string]struct{},
 
 	defer gz.Close()
 
-	r := csv.NewReader(gz)
+	// Buffer the gzip reader to reduce Read() syscalls and decoder overhead
+	br := bufio.NewReaderSize(gz, 512<<10)
+	r := csv.NewReader(br)
 
 	r.ReuseRecord = true
 	hdr, err := r.Read()
@@ -185,36 +183,53 @@ func processFile(fp, dataType string, tickerIdx int, symset map[string]struct{},
 	written := 0
 	skipped := 0
 
-	t1 := time.Now()
+	// Per-section timing inside the tight loop
+	var dRead, dLenCheck, dSymLookup, dWriterLookup, dWrite time.Duration
+
+	tScanStart := time.Now()
 	for {
+		t0 := time.Now()
 		rec, err := r.Read()
+		dRead += time.Since(t0)
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return fmt.Errorf("read record from %s: %w", fp, err)
 		}
+
+		t0 = time.Now()
 		if len(rec) != len(expectedHeader) {
 			return fmt.Errorf("%s: malformed row: got %d columns, want %d", fp, len(rec), len(expectedHeader))
 		}
+		dLenCheck += time.Since(t0)
+
+		t0 = time.Now()
 		sym := rec[tickerIdx]
 		if _, ok := symset[sym]; !ok {
 			skipped++
+			dSymLookup += time.Since(t0)
 			continue
 		}
+		dSymLookup += time.Since(t0)
+
 		rows++
+		t0 = time.Now()
 		w, ok := writers[sym]
+		dWriterLookup += time.Since(t0)
 		if !ok { // not in symbols set
 			return fmt.Errorf("no writer for symbol: %s", sym)
 		}
 
+		t0 = time.Now()
 		if err := w.csv.Write(rec); err != nil {
 			return err
 		}
+		dWrite += time.Since(t0)
 
 		written++
 	}
-	scanDur := time.Since(t1)
+	scanDur := time.Since(tScanStart)
 
 	progressPct := float64(idx+1) / float64(total) * 100.0
 	progressStr := fmt.Sprintf("%.2f%%", progressPct)
@@ -222,6 +237,11 @@ func processFile(fp, dataType string, tickerIdx int, symset map[string]struct{},
 		Str("data_type", dataType).
 		Str("date", date).
 		Dur("t_scan", scanDur).
+		Dur("t_read", dRead).
+		Dur("t_len_check", dLenCheck).
+		Dur("t_sym_lookup", dSymLookup).
+		Dur("t_writer_lookup", dWriterLookup).
+		Dur("t_write", dWrite).
 		Int("rows_scanned", rows).
 		Int("rows_written", written).
 		Int("skipped", skipped).
@@ -239,14 +259,12 @@ func initWriters(outDir string, symset map[string]struct{}) (map[string]*outWrit
 
 	writers := make(map[string]*outWriter, len(symset))
 	for sym := range symset {
-		buf := bytes.NewBuffer([]byte{})
-
-		ogz := gzip.NewWriter(buf)
-		ocsv := csv.NewWriter(ogz)
+		b := &bytes.Buffer{}
+		ocsv := csv.NewWriter(b)
 		if err := ocsv.Write(expectedHeader); err != nil {
 			return nil, err
 		}
-		writers[sym] = &outWriter{f: buf, gz: ogz, csv: ocsv}
+		writers[sym] = &outWriter{buf: b, csv: ocsv}
 	}
 	log.Debug().Str("out", outDir).Int("writers", len(writers)).Msg("Initialized symbol writers")
 	return writers, nil
