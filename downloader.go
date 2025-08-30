@@ -18,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
+	polygon "github.com/polygon-io/client-go/rest"
 	"github.com/rs/zerolog/log"
 )
 
@@ -40,7 +41,7 @@ var (
 	DataTypes = []string{
 		DataTypeDayAggregates,
 		DataTypeMinuteAggregates,
-		DataTypeTraders,
+		// DataTypeTraders,
 	}
 )
 
@@ -49,7 +50,25 @@ func NewDownloader(ctx context.Context, outDir string, concurrency int) (*Downlo
 	if err != nil {
 		return nil, err
 	}
-	return &Downloader{client: client, outDir: outDir, concurrency: concurrency}, nil
+
+	apiKey := os.Getenv("POLYGON_API_KEY")
+	if apiKey == "" {
+		return nil, errors.New("missing POLYGON_API_KEY in environment")
+	}
+	apiClient := polygon.New(apiKey)
+
+	symbols, err := readSymbolsCSV("symbols.csv")
+	if err != nil {
+		return nil, err
+	}
+
+	return &Downloader{
+		client:      client,
+		outDir:      outDir,
+		concurrency: concurrency,
+		apiClient:   apiClient,
+		symbols:     symbols,
+	}, nil
 }
 
 type Downloader struct {
@@ -57,6 +76,10 @@ type Downloader struct {
 	concurrency int
 
 	client *s3.Client
+
+	apiClient *polygon.Client
+
+	symbols []string
 }
 
 func (d *Downloader) Download(ctx context.Context, tasks []DownloadTask, concurrency int) error {

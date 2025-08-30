@@ -11,6 +11,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -29,7 +30,7 @@ func main() {
 		concurrency int
 	)
 
-	tenYearsAgo := time.Now().AddDate(-5, 0, 0).Format("2006-01-02")
+	tenYearsAgo := time.Now().AddDate(-10, 0, 0).Format("2006-01-02")
 	end := time.Now().AddDate(0, 0, 0)
 
 	flag.StringVar(&startStr, "start-date", tenYearsAgo, "Start date (YYYY-MM-DD), default 10 years ago")
@@ -53,9 +54,28 @@ func main() {
 		log.Fatal().Err(err).Msg("Failed to init downloader")
 	}
 
-	if err := downloader.DownloadTickers(ctx); err != nil {
-		log.Fatal().Err(err).Msg("Failed to download tickers")
-	}
+    // Run metadata fetches in parallel
+    g, gctx := errgroup.WithContext(ctx)
+
+    g.Go(func() error {
+        return downloader.DownloadTickers(gctx)
+    })
+
+    g.Go(func() error {
+        return downloader.DownloadSplits(gctx)
+    })
+
+    g.Go(func() error {
+        return downloader.DownloadDividends(gctx)
+    })
+
+    g.Go(func() error {
+        return downloader.DownloadFinancials(gctx)
+    })
+
+    if err := g.Wait(); err != nil {
+        log.Fatal().Err(err).Msg("Failed ancillary downloads")
+    }
 
 	var allTasks []polygondownloader.DownloadTask
 	for _, dataType := range dataTypes {

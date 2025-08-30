@@ -313,7 +313,6 @@ func readSymbolsCSV(path string) ([]string, error) {
 	defer f.Close()
 
 	r := csv.NewReader(f)
-	r.FieldsPerRecord = -1
 
 	// Read header and find the "Symbols" column index by name.
 	hdr, err := r.Read()
@@ -329,6 +328,7 @@ func readSymbolsCSV(path string) ([]string, error) {
 	}
 
 	var out []string
+	line := 1 // header already read
 	for {
 		rec, err := r.Read()
 		if err == io.EOF {
@@ -337,12 +337,13 @@ func readSymbolsCSV(path string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		line++
 		if len(rec) <= symIdx {
-			continue
+			return nil, fmt.Errorf("%s: empty row at line %d", path, line)
 		}
 		s := strings.TrimSpace(rec[symIdx])
-		if s == "" || strings.HasPrefix(s, "#") {
-			continue
+		if s == "" {
+			return nil, fmt.Errorf("%s: empty symbol at line %d", path, line)
 		}
 		out = append(out, s)
 	}

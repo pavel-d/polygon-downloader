@@ -1,6 +1,8 @@
 package polygondownloader
 
 import (
+	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -46,4 +48,57 @@ func SafeFilename(s string) string {
 		}
 	}
 	return b.String()
+}
+
+func writeJSON(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// readSymbolsCSV reads a single-column CSV file with a header named "Symbols"
+// and returns the list of symbols (trimmed, non-empty), ignoring comments.
+func readSymbolsCSV(path string) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	r := csv.NewReader(f)
+
+	records, err := r.ReadAll()
+	if err != nil {
+		return nil, err
+	}
+
+	var syms []string
+	start := 0
+	if len(records) > 0 && len(records[0]) > 0 {
+		first := strings.TrimSpace(records[0][0])
+		if strings.EqualFold(first, "Symbols") {
+			start = 1
+		}
+	}
+
+	for i := start; i < len(records); i++ {
+		row := records[i]
+		if len(row) == 0 {
+			return nil, fmt.Errorf("symbols.csv: empty row at line %d", i+1)
+		}
+		sym := strings.TrimSpace(row[0])
+		if sym == "" {
+			return nil, fmt.Errorf("symbols.csv: empty symbol at line %d", i+1)
+		}
+		syms = append(syms, sym)
+	}
+	return syms, nil
 }

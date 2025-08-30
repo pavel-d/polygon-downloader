@@ -13,6 +13,7 @@ require (
 	github.com/go-sql-driver/mysql v1.8.1
 	github.com/polygon-io/client-go v1.16.16
 	github.com/rs/zerolog v1.33.0
+	golang.org/x/sync v0.7.0
 )
 
 require (
