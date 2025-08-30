@@ -1,0 +1,47 @@
+# Build stage
+FROM golang:1.24-alpine AS builder
+
+# Install git for go modules
+RUN apk add --no-cache git
+
+# Set working directory
+WORKDIR /app
+
+# Copy go mod files
+COPY go.mod go.sum ./
+
+# Download dependencies
+RUN go mod download
+
+# Copy source code
+COPY . .
+
+# Build the downloader application
+RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o downloader ./cmd/downloader
+
+# Final stage
+FROM alpine:latest
+
+# Install ca-certificates for HTTPS requests
+RUN apk --no-cache add ca-certificates
+
+# Create non-root user
+RUN adduser -D -s /bin/sh appuser
+
+# Set working directory
+WORKDIR /app
+
+# Copy the binary from builder stage
+COPY --from=builder /app/downloader .
+
+# Create data directory and set ownership
+RUN mkdir -p /app/data && chown -R appuser:appuser /app
+
+# Switch to non-root user
+USER appuser
+
+# Expose volume for data
+VOLUME ["/app/data"]
+
+# Set default command
+ENTRYPOINT ["./downloader"]

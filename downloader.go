@@ -36,6 +36,14 @@ const (
 	DataTypeTraders          = "trades_v1"
 )
 
+var (
+	DataTypes = []string{
+		DataTypeDayAggregates,
+		DataTypeMinuteAggregates,
+		DataTypeTraders,
+	}
+)
+
 func NewDownloader(ctx context.Context, outDir string, concurrency int) (*Downloader, error) {
 	client, err := getClient(ctx)
 	if err != nil {
