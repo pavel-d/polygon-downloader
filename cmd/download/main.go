@@ -14,11 +14,6 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-const (
-	bucketName  = "flatfiles"
-	endpointURL = "https://files.polygon.io"
-)
-
 func main() {
 	ctx := context.Background()
 	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.RFC3339})
@@ -54,7 +49,7 @@ func main() {
 		log.Fatal().Err(err).Msg("Failed to init downloader")
 	}
 
-	// Run metadata fetches in parallel
+	log.Info().Msg("Downloading fundamentals")
 	g, gctx := errgroup.WithContext(ctx)
 
 	g.Go(func() error {
@@ -76,6 +71,8 @@ func main() {
 	if err := g.Wait(); err != nil {
 		log.Fatal().Err(err).Msg("Failed ancillary downloads")
 	}
+
+	log.Info().Msg("Downloaded fundamentals")
 
 	var allTasks []polygondownloader.DownloadTask
 	for _, dataType := range dataTypes {

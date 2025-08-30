@@ -23,8 +23,8 @@ func ensureDir(p string) error {
 	return os.MkdirAll(filepath.Dir(p), 0o755)
 }
 
-func fileExists(p string) (bool, error) {
-	st, err := os.Stat(p)
+func fileExistsAndNotOld(path string) (bool, error) {
+	st, err := os.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
@@ -34,6 +34,23 @@ func fileExists(p string) (bool, error) {
 	if st.Size() == 0 {
 		return false, nil
 	}
+
+	return st.ModTime().After(time.Now().Add(-7 * time.Hour * 24)), nil
+}
+
+func fileExists(path string) (bool, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+	}
+
+	if st.Size() == 0 {
+		return false, nil
+	}
+
+	st.ModTime()
 
 	return true, nil
 }

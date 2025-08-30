@@ -20,7 +20,7 @@ func (d *Downloader) DownloadSplits(ctx context.Context) error {
 	for _, orig := range d.symbols {
 		fileName := SafeFilename(orig)
 		out := filepath.Join(outDir, fileName+".json")
-		if ok, _ := fileExists(out); ok {
+		if ok, _ := fileExistsAndNotOld(out); ok {
 			continue
 		}
 
@@ -40,6 +40,7 @@ func (d *Downloader) DownloadSplits(ctx context.Context) error {
 				return err
 			}
 
+			log.Debug().Str("symbol", orig).Str("path", out).Msg("Downloaded splits")
 			return writeJSON(out, results)
 		}
 
@@ -47,7 +48,7 @@ func (d *Downloader) DownloadSplits(ctx context.Context) error {
 			return err
 		}
 
-		log.Info().Str("symbol", orig).Str("path", out).Msg("Downloaded splits")
 	}
+
 	return nil
 }

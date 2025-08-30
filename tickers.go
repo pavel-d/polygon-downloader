@@ -23,20 +23,22 @@ func (d *Downloader) DownloadTickers(ctx context.Context) error {
 		op := func(ctx context.Context) error {
 			// If file already exists and is non-empty, skip to save API calls
 			out := filepath.Join(detailsDir, fileName+".json")
-			if ok, _ := fileExists(out); ok {
+			if ok, _ := fileExistsAndNotOld(out); ok {
 				return nil
 			}
-			log.Info().Str("symbol", orig).Msg("Downloading ticker details")
+
 			params := models.GetTickerDetailsParams{Ticker: orig}
 			res, err := d.apiClient.GetTickerDetails(ctx, &params)
 			if err != nil {
 				return err
 			}
+			log.Debug().Str("symbol", orig).Msg("Downloaded ticker details")
 			return writeJSON(out, res.Results)
 		}
 		if err := d.withRetry(ctx, op); err != nil {
 			return err
 		}
 	}
+
 	return nil
 }

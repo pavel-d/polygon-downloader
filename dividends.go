@@ -20,7 +20,7 @@ func (d *Downloader) DownloadDividends(ctx context.Context) error {
 	for _, orig := range d.symbols {
 		fileName := SafeFilename(orig)
 		out := filepath.Join(outDir, fileName+".json")
-		if ok, _ := fileExists(out); ok {
+		if ok, _ := fileExistsAndNotOld(out); ok {
 			continue
 		}
 
@@ -44,7 +44,9 @@ func (d *Downloader) DownloadDividends(ctx context.Context) error {
 		if err := d.withRetry(ctx, op); err != nil {
 			return err
 		}
-		log.Info().Str("symbol", orig).Str("path", out).Msg("Downloaded dividends")
+		log.Debug().Str("symbol", orig).Str("path", out).Msg("Downloaded dividends")
 	}
+
+	log.Info().Msg("Downloaded dividends")
 	return nil
 }
