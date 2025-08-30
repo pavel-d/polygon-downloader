@@ -54,28 +54,28 @@ func main() {
 		log.Fatal().Err(err).Msg("Failed to init downloader")
 	}
 
-    // Run metadata fetches in parallel
-    g, gctx := errgroup.WithContext(ctx)
+	// Run metadata fetches in parallel
+	g, gctx := errgroup.WithContext(ctx)
 
-    g.Go(func() error {
-        return downloader.DownloadTickers(gctx)
-    })
+	g.Go(func() error {
+		return downloader.DownloadTickers(gctx)
+	})
 
-    g.Go(func() error {
-        return downloader.DownloadSplits(gctx)
-    })
+	g.Go(func() error {
+		return downloader.DownloadSplits(gctx)
+	})
 
-    g.Go(func() error {
-        return downloader.DownloadDividends(gctx)
-    })
+	g.Go(func() error {
+		return downloader.DownloadDividends(gctx)
+	})
 
-    g.Go(func() error {
-        return downloader.DownloadFinancials(gctx)
-    })
+	g.Go(func() error {
+		return downloader.DownloadFinancials(gctx)
+	})
 
-    if err := g.Wait(); err != nil {
-        log.Fatal().Err(err).Msg("Failed ancillary downloads")
-    }
+	if err := g.Wait(); err != nil {
+		log.Fatal().Err(err).Msg("Failed ancillary downloads")
+	}
 
 	var allTasks []polygondownloader.DownloadTask
 	for _, dataType := range dataTypes {

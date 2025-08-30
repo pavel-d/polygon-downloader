@@ -30,7 +30,7 @@ func (d *Downloader) DownloadDividends(ctx context.Context) error {
 				WithOrder(models.Order("asc")).
 				WithSort(models.Sort("ex_dividend_date"))
 
-			iter := d.poly.ListDividends(ctx, params)
+			iter := d.apiClient.ListDividends(ctx, params)
 			var results []models.Dividend
 			for iter.Next() {
 				results = append(results, iter.Item())

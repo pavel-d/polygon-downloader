@@ -31,7 +31,7 @@ func (d *Downloader) DownloadSplits(ctx context.Context) error {
 				WithOrder(models.Order("asc")).
 				WithSort(models.Sort("execution_date"))
 
-			iter := d.poly.ListSplits(ctx, params)
+			iter := d.apiClient.ListSplits(ctx, params)
 			var results []models.Split
 			for iter.Next() {
 				results = append(results, iter.Item())

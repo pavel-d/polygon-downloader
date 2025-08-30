@@ -30,7 +30,7 @@ func (d *Downloader) DownloadFinancials(ctx context.Context) error {
 				WithOrder(models.Order("asc")).
 				WithSort(models.Sort("filing_date"))
 
-			iter := d.poly.VX.ListStockFinancials(ctx, &params)
+			iter := d.apiClient.VX.ListStockFinancials(ctx, &params)
 			var results []models.StockFinancial
 			for iter.Next() {
 				results = append(results, iter.Item())
