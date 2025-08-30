@@ -53,7 +53,7 @@ func main() {
 
 	var dataBase string
 	var symbolsPath string
-	flag.StringVar(&dataBase, "data", "data", "Data base dir (reads day/minute aggs, writes daily/ and minute/)")
+	flag.StringVar(&dataBase, "data-dir", "data", "Data base dir (reads day/minute aggs, writes daily/ and minute/)")
 	flag.StringVar(&symbolsPath, "symbols", "symbols.csv", "Path to symbols CSV (first column header 'Symbols')")
 	flag.Parse()
 
@@ -119,12 +119,15 @@ func repack(inBase, outDir, dataType string, symset map[string]struct{}) error {
 	}
 	// Finalize CSV buffers, then gzip and write once to disk
 	for symbol, w := range writers {
+		outPath := filepath.Join(outDir, polygondownloader.SafeFilename(symbol)+".csv.gz")
+
+		log.Info().Str("path", outPath).Str("symbol", symbol).Msg("Saving symbol")
+
 		w.csv.Flush()
 		if err := w.csv.Error(); err != nil {
 			return err
 		}
 
-		outPath := filepath.Join(outDir, polygondownloader.SafeFilename(symbol)+".csv.gz")
 		f, err := os.Create(outPath)
 		if err != nil {
 			return err

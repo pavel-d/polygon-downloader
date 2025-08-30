@@ -12,7 +12,7 @@ import (
 // DownloadTickers reads symbols from symbols.csv and fetches their ticker details from Polygon.
 func (d *Downloader) DownloadTickers(ctx context.Context) error {
 	// Prepare output locations
-	detailsDir := filepath.Join(d.outDir, "tickers", "details")
+	detailsDir := filepath.Join(d.outDir, "overview")
 	if err := os.MkdirAll(detailsDir, 0o755); err != nil {
 		return err
 	}
