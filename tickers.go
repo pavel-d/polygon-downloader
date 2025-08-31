@@ -2,6 +2,7 @@ package polygondownloader
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -28,12 +29,14 @@ func (d *Downloader) DownloadTickers(ctx context.Context) error {
 			}
 
 			params := models.GetTickerDetailsParams{Ticker: orig}
+
 			res, err := d.apiClient.GetTickerDetails(ctx, &params)
 			if err != nil {
-				return err
+				return fmt.Errorf("GetTickerDetails %s: %w", orig, err)
 			}
 			log.Debug().Str("symbol", orig).Msg("Downloaded ticker details")
-			return writeJSON(out, res.Results)
+			// Pass a pointer so json uses pointer-receiver MarshalJSON on wrapper types.
+			return writeJSON(out, &res.Results)
 		}
 		if err := d.withRetry(ctx, op); err != nil {
 			return err

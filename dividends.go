@@ -2,6 +2,7 @@ package polygondownloader
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -17,8 +18,8 @@ func (d *Downloader) DownloadDividends(ctx context.Context) error {
 		return err
 	}
 
-	for _, orig := range d.symbols {
-		fileName := SafeFilename(orig)
+	for _, sym := range d.symbols {
+		fileName := SafeFilename(sym)
 		out := filepath.Join(outDir, fileName+".json")
 		if ok, _ := fileExistsAndNotOld(out); ok {
 			continue
@@ -26,7 +27,7 @@ func (d *Downloader) DownloadDividends(ctx context.Context) error {
 
 		op := func(ctx context.Context) error {
 			params := models.ListDividendsParams{}.
-				WithTicker(models.EQ, orig).
+				WithTicker(models.EQ, sym).
 				WithOrder(models.Order("asc")).
 				WithSort(models.Sort("ex_dividend_date"))
 
@@ -36,7 +37,7 @@ func (d *Downloader) DownloadDividends(ctx context.Context) error {
 				results = append(results, iter.Item())
 			}
 			if err := iter.Err(); err != nil {
-				return err
+				return fmt.Errorf("error listing dividends %s: %w", sym, err)
 			}
 			return writeJSON(out, results)
 		}
@@ -44,7 +45,7 @@ func (d *Downloader) DownloadDividends(ctx context.Context) error {
 		if err := d.withRetry(ctx, op); err != nil {
 			return err
 		}
-		log.Debug().Str("symbol", orig).Str("path", out).Msg("Downloaded dividends")
+		log.Debug().Str("symbol", sym).Str("path", out).Msg("Downloaded dividends")
 	}
 
 	log.Info().Msg("Downloaded dividends")

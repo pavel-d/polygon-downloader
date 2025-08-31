@@ -144,7 +144,7 @@ func main() {
 	var flushBytes int
 	flag.StringVar(&dataBase, "data-dir", "data", "Data base dir (reads day/minute aggs, writes daily/ and minute/)")
 	flag.StringVar(&symbolsPath, "symbols", "symbols.csv", "Path to symbols CSV (first column header 'Symbols')")
-	flag.IntVar(&flushBytes, "flush-bytes", 1*1024*1024*1024, "Flush buffer to disk after this many bytes (per symbol); 0 disables")
+	flag.IntVar(&flushBytes, "flush-bytes", 5*1024*1024*1024, "Flush buffer to disk after this many bytes (per symbol); 0 disables")
 	flag.Parse()
 
 	// Load symbols set

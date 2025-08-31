@@ -2,6 +2,7 @@ package polygondownloader
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -37,7 +38,7 @@ func (d *Downloader) DownloadFinancials(ctx context.Context) error {
 			}
 
 			if err := iter.Err(); err != nil {
-				return err
+				return fmt.Errorf("error listing stock financials %s: %w", sym, err)
 			}
 
 			return writeJSON(out, results)

@@ -67,7 +67,7 @@ func SafeFilename(s string) string {
 	return b.String()
 }
 
-func writeJSON(path string, v any) error {
+func writeJSON[T any](path string, v T) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

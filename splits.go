@@ -2,6 +2,7 @@ package polygondownloader
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -17,8 +18,8 @@ func (d *Downloader) DownloadSplits(ctx context.Context) error {
 		return err
 	}
 
-	for _, orig := range d.symbols {
-		fileName := SafeFilename(orig)
+	for _, sym := range d.symbols {
+		fileName := SafeFilename(sym)
 		out := filepath.Join(outDir, fileName+".json")
 		if ok, _ := fileExistsAndNotOld(out); ok {
 			continue
@@ -27,7 +28,7 @@ func (d *Downloader) DownloadSplits(ctx context.Context) error {
 		// Fetch all splits for this ticker, ordered by execution_date ascending
 		fetch := func(ctx context.Context) error {
 			params := models.ListSplitsParams{}.
-				WithTicker(models.EQ, orig).
+				WithTicker(models.EQ, sym).
 				WithOrder(models.Order("asc")).
 				WithSort(models.Sort("execution_date"))
 
@@ -37,10 +38,10 @@ func (d *Downloader) DownloadSplits(ctx context.Context) error {
 				results = append(results, iter.Item())
 			}
 			if err := iter.Err(); err != nil {
-				return err
+				return fmt.Errorf("error listing splits %s: %w", sym, err)
 			}
 
-			log.Debug().Str("symbol", orig).Str("path", out).Msg("Downloaded splits")
+			log.Debug().Str("symbol", sym).Str("path", out).Msg("Downloaded splits")
 			return writeJSON(out, results)
 		}
 
