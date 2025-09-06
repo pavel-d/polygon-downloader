@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/polygon-io/client-go/rest/models"
+	"github.com/rs/zerolog/log"
 )
 
 // Import scans baseDir/overview for JSON files, unmarshals into models.Ticker,
@@ -55,6 +56,7 @@ func Import(ctx context.Context, db *sql.DB, baseDir string) error {
 		if err := upsert(ctx, db, t); err != nil {
 			return fmt.Errorf("upsert %s: %w", fp, err)
 		}
+		log.Info().Str("ticker", t.Ticker).Str("file", fp).Msg("Imported company overview")
 	}
 	return nil
 }

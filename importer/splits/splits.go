@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/polygon-io/client-go/rest/models"
+	"github.com/rs/zerolog/log"
 )
 
 // Import scans baseDir/splits for JSON files, unmarshals into []models.Split,
@@ -49,7 +50,7 @@ func Import(ctx context.Context, db *sql.DB, baseDir string) error {
 		if err != nil {
 			return err
 		}
-		var items []models.Split
+		var items []*models.Split
 		if err := json.Unmarshal(b, &items); err != nil {
 			return fmt.Errorf("unmarshal %s: %w", fp, err)
 		}
@@ -57,12 +58,13 @@ func Import(ctx context.Context, db *sql.DB, baseDir string) error {
 			if err := upsert(ctx, db, it); err != nil {
 				return fmt.Errorf("upsert %s (%s): %w", fp, it.Ticker, err)
 			}
+			log.Info().Str("ticker", it.Ticker).Str("file", fp).Msg("Imported split")
 		}
 	}
 	return nil
 }
 
-func upsert(ctx context.Context, db *sql.DB, s models.Split) error {
+func upsert(ctx context.Context, db *sql.DB, s *models.Split) error {
 	// Do not allow NULLs. Ensure non-zero execution_date.
 	execDate := time.Time(s.ExecutionDate)
 	if execDate.IsZero() {

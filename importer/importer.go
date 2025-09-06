@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	polygondownloader "polygon-downloader"
+	"polygon-downloader/importer/dividends"
+	"polygon-downloader/importer/financials"
 	"polygon-downloader/importer/overview"
 	"polygon-downloader/importer/priceaggs"
 	"polygon-downloader/importer/splits"
@@ -30,6 +32,8 @@ type Config struct {
 
 // Run performs the import according to the given configuration.
 func Run(cfg Config) error {
+	ctx := context.Background()
+
 	// Load symbols allowlist
 	symbols, err := readSymbolsCSV(cfg.SymbolsPath)
 	if err != nil {
@@ -61,22 +65,30 @@ func Run(cfg Config) error {
 		return fmt.Errorf("ensure schema: %w", err)
 	}
 
+	// Import company overviews (dataDir/overview)
+	if err := overview.Import(ctx, db, cfg.DataBase); err != nil {
+		return fmt.Errorf("overview import: %w", err)
+	}
+	// Import financials (dataDir/financials)
+	if err := financials.Import(ctx, db, cfg.DataBase); err != nil {
+		return fmt.Errorf("financials import: %w", err)
+	}
+	// Import splits (dataDir/splits)
+	if err := splits.Import(ctx, db, cfg.DataBase); err != nil {
+		return fmt.Errorf("splits import: %w", err)
+	}
+	// Import dividends (dataDir/dividends)
+	if err := dividends.Import(ctx, db, cfg.DataBase); err != nil {
+		return fmt.Errorf("dividends import: %w", err)
+	}
+
 	dataTypes, err := getDataTypes(cfg.Types)
 	if err != nil {
 		return err
 	}
 
-	ctx := context.Background()
 	if err := priceaggs.Import(ctx, db, cfg.DataBase, dataTypes, symset); err != nil {
 		return err
-	}
-	// Import company overviews (dataDir/overview)
-	if err := overview.Import(ctx, db, cfg.DataBase); err != nil {
-		return fmt.Errorf("overview import: %w", err)
-	}
-	// Import splits (dataDir/splits)
-	if err := splits.Import(ctx, db, cfg.DataBase); err != nil {
-		return fmt.Errorf("splits import: %w", err)
 	}
 	return nil
 }
